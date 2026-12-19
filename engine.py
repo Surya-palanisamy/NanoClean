@@ -619,19 +619,22 @@ def copy_ente(j):
             raise ValueError('Recovered Ente copy differs from source')
     commit_copy(p,j.get('_session'),j['id'],open_source,validate_stage)
 
-def verify_ente_sidecar(j):
+def verify_sidecar(j, ente=False):
     source=j['json_source']; member=j['json_member']; limit=4*1024*1024
-    if not source or linked(source): raise ValueError('Ente sidecar missing or linked')
+    if not source:
+        if ente: raise ValueError('Ente sidecar missing')
+        return
+    if linked(source): raise ValueError('Sidecar missing or linked')
     if member:
-        if os.stat(long(source)).st_mtime_ns!=int(j['archive_mtime_ns']): raise ValueError('Ente ZIP changed since preview')
+        if ente and os.stat(long(source)).st_mtime_ns!=int(j['archive_mtime_ns']): raise ValueError('Ente ZIP changed since preview')
         z=archive(source); info=z.getinfo(member)
-        if info.file_size>limit: raise ValueError('Ente sidecar exceeds 4 MiB')
+        if info.file_size>limit: raise ValueError('Sidecar exceeds 4 MiB')
         with z.open(info) as f: data=f.read(limit+1)
     else:
-        if not stat.S_ISREG(os.stat(long(source)).st_mode): raise ValueError('Invalid Ente sidecar file')
+        if not stat.S_ISREG(os.stat(long(source)).st_mode): raise ValueError('Invalid sidecar file')
         with open(long(source),'rb') as f: data=f.read(limit+1)
     if len(data)>limit or hashlib.sha256(data).hexdigest()!=j['json_hash']:
-        raise ValueError('Ente sidecar changed since preview; scan again')
+        raise ValueError('Sidecar changed since preview; scan again')
 
 def commit_copy(p,session_dir,job_id,open_source,validate_stage):
     saved=journal.extraction(session_dir,job_id) if session_dir else None
@@ -656,6 +659,7 @@ def commit_copy(p,session_dir,job_id,open_source,validate_stage):
             if session_dir:journal.extraction(session_dir,job_id,stage,identity(stage),'pending')
             with open_source() as r: shutil.copyfileobj(r,f,1024*1024)
             f.flush(); os.fsync(f.fileno())
+        validate_stage(stage)
         if session_dir: journal.extraction(session_dir,job_id,stage,identity(stage)); committed=True
         move_no_clobber(stage,p)
     except Exception:
@@ -677,7 +681,7 @@ def prepare(c,j):
         rel=entry_parts(j)
         if not safe_member('/'.join(rel)) or path_key(root.joinpath(*rel))!=path_key(p):
             raise ValueError('Invalid Ente destination; scan again')
-        verify_ente_sidecar(j)
+    verify_sidecar(j,ente)
     if j['member']:
         if j.get('reuse_existing')=='1' and not ente: verify_existing(j,p)
         else: extract(j)

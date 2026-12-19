@@ -19,6 +19,35 @@ from app import State,config
 
 
 class EngineRestorationTests(unittest.TestCase):
+    def test_changed_google_sidecar_blocks_restoration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp); src=base/'src'; src.mkdir(); report=base/'report'; report.mkdir()
+            media=src/'a.jpg'; media.write_bytes(b'original media')
+            sidecar=src/'a.jpg.json'
+            sidecar.write_text(json.dumps({'photoTakenTime':{'timestamp':'1700000000'}}))
+            c=config({'sources':[str(src)],'embedded':False,'rename_mismatch':False,'repair_media':False})
+            c['allow_posix']=True
+            engine.scan(report,c,State())
+            before=media.stat().st_mtime_ns
+            sidecar.write_text(json.dumps({'photoTakenTime':{'timestamp':'1600000000'}}))
+            self.assertEqual(engine.apply(report,c,State())['failed'],1)
+            self.assertEqual(media.read_bytes(),b'original media')
+            self.assertEqual(media.stat().st_mtime_ns,before)
+
+    def test_failed_staging_validation_does_not_publish_copy(self):
+        from contextlib import contextmanager
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); output=root/'out.jpg'; report=root/'report'; report.mkdir()
+            source=root/'source'; source.write_bytes(b'media')
+            @contextmanager
+            def open_source():
+                with source.open('rb') as f: yield f
+            def reject(path): raise ValueError('validation failed')
+            with self.assertRaisesRegex(ValueError,'validation failed'):
+                engine.commit_copy(output,report,'1',open_source,reject)
+            self.assertFalse(output.exists())
+            self.assertEqual(list(root.glob('.takeout-stage-*')),[])
+
     def test_zip_split(self):
         with tempfile.TemporaryDirectory() as tmp:
             base=Path(tmp); z1=base/'one.zip';z2=base/'two.zip';d=base/'report';d.mkdir();dest=base/'output'
